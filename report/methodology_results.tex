@@ -1,0 +1,507 @@
+\documentclass[11pt]{article}
+
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern}
+\usepackage[margin=2.5cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs}
+\usepackage{tabularx}
+\usepackage{array}
+\usepackage{enumitem}
+\usepackage{graphicx}
+\usepackage{float}
+\usepackage[hidelinks]{hyperref}
+
+\graphicspath{{../results/figures/}}
+\renewcommand{\arraystretch}{1.15}
+\setlist{itemsep=2pt,topsep=4pt}
+
+\title{Entropy Meets Topology:\\[2pt]
+\large Transferring Atrial Fibrillation Detection from Clinical ECG to Wrist-Worn PPG\\
+via Nonlinear Dynamical Features}
+\author{MATH432 Mathematical Data Science --- Final Project}
+\date{Draft: Sections 3--4}
+
+\begin{document}
+\maketitle
+
+% Sections 1--2 (Introduction, Data) are in introduction_data.tex.
+\setcounter{section}{2}
+
+%=====================================================================
+\section{Methodology}
+%=====================================================================
+
+\subsection{Overview}
+Every dataset is reduced to the same object: a segment
+$x=(x_1,\dots,x_N)$ of $N=60$ consecutive beat-to-beat intervals in
+seconds (RR for ECG, PPI for PPG). From each segment we compute four
+families of features: (i)~a scaling exponent, (ii)~entropies,
+(iii)~topological summaries, and (v)~standard HRV statistics, which serve as
+the baseline. A classifier then labels the segment AF or non-AF.
+The same feature code is applied to AFDB, Zenodo ECG and Zenodo PPG, so
+that a model trained on one domain can be applied to another without change.
+
+\subsection{Feature family (i): detrended fluctuation analysis}
+Let $\bar{x}$ be the segment mean and define the profile
+$y(k)=\sum_{i=1}^{k}(x_i-\bar{x})$, $k=1,\dots,N$.
+For a box size $n$, the profile is divided into $\lfloor N/n\rfloor$
+non-overlapping boxes starting from the beginning and another
+$\lfloor N/n\rfloor$ starting from the end. In each box a least-squares line
+$\hat{y}_n$ is fitted, and
+\[
+F(n)=\Bigl(\frac{1}{2\lfloor N/n\rfloor\,n}
+\sum_{\text{boxes}}\sum_{k\in\text{box}}\bigl(y(k)-\hat{y}_n(k)\bigr)^2\Bigr)^{1/2}.
+\]
+If $F(n)\propto n^{\alpha}$, the exponent $\alpha$ is the slope of
+$\log F(n)$ against $\log n$. We use the short-range exponent $\alpha_1$,
+fitted over $n=4,\dots,16$. A 60-beat segment is too short for the
+long-range exponent $\alpha_2$ ($n\ge 16$ up to 64 beats).
+For reference, white noise gives $\alpha=0.5$, $1/f$ noise $\alpha=1$ and
+Brownian motion $\alpha=1.5$; healthy sinus rhythm is close to 1~\cite{peng1995}.
+
+\subsection{Feature family (ii): entropy}
+\paragraph{Sample entropy.}
+Let $u_i^{(m)}=(x_i,\dots,x_{i+m-1})$ be templates of length $m$, and let
+$B$ ($A$) be the number of pairs $i\neq j$ of length-$m$ (length-$(m+1)$)
+templates whose Chebyshev distance is at most $r$. Then
+\[
+\mathrm{SampEn}(m,r)=-\ln\frac{A}{B}~\cite{richman2000}.
+\]
+We use $m=2$ and $r=0.2\,\sigma_x$, where $\sigma_x$ is the standard deviation
+of the segment. When $A=0$ the value is undefined. We then replace it with
+the largest value a series of this length can produce, $\ln\binom{N-m}{2}$,
+and record a flag.
+
+\paragraph{COSEn.}
+Because $r=0.2\,\sigma_x$ removes the scale of the segment, we also use the
+coefficient of sample entropy~\cite{lake2011}, which was designed for short
+RR series in AF:
+\[
+\mathrm{COSEn}=\mathrm{SampEn}(m,r)+\ln(2r)-\ln\bar{x},
+\qquad m=1,\ r=30\text{ ms}.
+\]
+
+\paragraph{Multiscale permutation entropy.}
+At scale $s$ the series is coarse-grained by averaging non-overlapping
+blocks of $s$ values~\cite{costa2002}. Each window of $n=3$ consecutive
+values is mapped to its ordinal pattern $\pi$, one of $n!=6$ possible
+orderings. With $p(\pi)$ the relative frequency of each pattern,
+\[
+\mathrm{PE}=-\frac{1}{\ln n!}\sum_{\pi}p(\pi)\ln p(\pi)\in[0,1]~\cite{bandt2002}.
+\]
+We use scales $s=1,2,3$. Ties, which occur because AFDB intervals are
+quantised to 4\,ms, are broken by position.
+
+\subsection{Feature family (iii): topology}
+\paragraph{Delay embedding.}
+The segment is turned into a point cloud
+\[
+X=\{\mathbf{v}_i=(x_i,x_{i+\tau},\dots,x_{i+(d-1)\tau})\}\subset\mathbb{R}^d,
+\]
+with $N-(d-1)\tau$ points. Takens' theorem~\cite{takens1981} states that,
+for a generic smooth deterministic system on a $D$-dimensional attractor,
+this map is an embedding when $d\ge 2D+1$. For $d=2$, $\tau=1$ the cloud
+is exactly the Poincar\'e plot. Our default is $d=3$, $\tau=1$ (58 points),
+in seconds without normalisation. A variant standardises each segment to
+mean~0 and variance~1 (\texttt{zscore}), so that only its shape remains.
+
+\paragraph{Persistent homology.}
+For a scale $\varepsilon\ge 0$, the Vietoris--Rips complex
+$\mathrm{VR}_\varepsilon(X)$ contains every simplex whose vertices are
+pairwise within Euclidean distance $\varepsilon$. As $\varepsilon$ grows,
+these complexes form a filtration. Homology classes in dimension~0
+(connected components) and dimension~1 (loops) appear at a birth value
+$b$ and disappear at a death value $d$. The multiset of pairs $(b,d)$ is
+the persistence diagram $\mathrm{Dgm}_k(X)$~\cite{edelsbrunner2010}.
+We compute $\mathrm{Dgm}_0$ and $\mathrm{Dgm}_1$ with \texttt{ripser} and
+drop the single infinite $H_0$ class.
+
+\paragraph{Vectorisation.}
+From each diagram we take summary statistics of the lifetimes
+$\ell=d-b$. For $H_0$: total, maximum and mean lifetime, and persistence
+entropy. For $H_1$: number of classes, total and maximum lifetime, and
+persistence entropy. We also use the ratio
+$\max\ell_{H_1}/\max\ell_{H_0}$ (9 features in total). Persistence
+entropy is $-\sum_j (\ell_j/L)\ln(\ell_j/L)$ with $L=\sum_j\ell_j$.
+As a richer alternative we use persistence images~\cite{adams2017}. Each point
+$(b,\ell)$ is replaced by a Gaussian weighted by $w(\ell)=\ell/\ell_{\max}$,
+and the sum is integrated over a $10\times10$ grid. For $H_0$ in a Rips
+filtration every birth is 0, so the grid reduces to $1\times 10$, giving
+110 features in total. The grid range and $\ell_{\max}$ are fitted on the
+training folds only.
+
+\paragraph{Stability.}
+For two finite point clouds $X$ and $Y$ in bijection with
+$\|\mathbf{v}_i-\mathbf{w}_i\|\le\varepsilon$, every pairwise distance changes
+by at most $2\varepsilon$. By the stability theorem~\cite{cohensteiner2007},
+\[
+d_B\bigl(\mathrm{Dgm}_k(X),\mathrm{Dgm}_k(Y)\bigr)\le 2\varepsilon,
+\]
+where $d_B$ is the bottleneck distance. Small timing errors in the beats
+therefore cause only small changes in the topological features.
+
+\subsection{Feature family (v): HRV baseline}
+Mean RR, SDNN, RMSSD, pNN50, $\mathrm{CV}=\mathrm{SDNN}/\overline{RR}$,
+$\mathrm{nRMSSD}=\mathrm{RMSSD}/\overline{RR}$, and the Poincar\'e
+descriptors SD1, SD2 and SD1/SD2. SD1 is included on purpose. It measures
+the same spread of the $d=2$ point cloud that the $H_0$ lifetimes measure,
+so it makes the question ``does topology add information beyond HRV?''
+a fair one.
+
+\subsection{Classification and evaluation}
+\begin{itemize}
+  \item \textbf{Models.} Logistic regression (LR) on standardised features,
+        and a random forest (RF) with 300 trees and minimum leaf size~5.
+        Both use class weights inversely proportional to class frequency,
+        and missing values are imputed with the training median.
+  \item \textbf{Validation.} The 24 AFDB patients are split into 5 fixed
+        folds with \texttt{StratifiedGroupKFold}, grouped by patient and
+        stratified by label. No patient contributes segments to both the
+        training and the test set. The same folds are used in every
+        experiment.
+  \item \textbf{Metrics.} AUROC, which does not depend on the decision
+        threshold, plus F1, sensitivity (Se) and specificity (Sp) at a
+        threshold of $0.5$. All are reported as the mean (and SD) over folds.
+  \item \textbf{Transfer (RQ2--3, planned).} Four settings on the 35
+        Zenodo PPG patients, all with patient-level splits:
+        A, train on AFDB and test on PPG (direct transfer);
+        B, train on AFDB plus a few PPG patients;
+        C, train on PPG only;
+        Ref, train and test on the simultaneous Zenodo ECG.
+        For B and C we plan learning curves over the number of PPG
+        training patients (3, 10, all).
+  \item \textbf{Motion robustness (RQ4, planned).} PPG segments are grouped
+        into rest, low activity and high activity using the wrist
+        accelerometer. We then compare performance and bottleneck
+        distances between clean and noisy diagrams across these groups.
+\end{itemize}
+
+\subsection{Assumptions and how well the data satisfy them}
+
+\begin{table}[H]
+\centering
+\small
+\caption{Assumptions of the methodology and their status on our data.}
+\label{tab:assumptions}
+\begin{tabularx}{\linewidth}{@{}p{0.27\linewidth}Xl@{}}
+\toprule
+Assumption & Evidence on our data & Status \\
+\midrule
+A1. Beat times are accurate
+  & AFDB: an independent detector agrees with the reference beats
+    (Se and PPV $\ge 0.98$) in 20 of 22 records; record 07162
+    ($\approx$30\% agreement) excluded. PPG: not yet measured
+  & ECG: yes; PPG: open \\
+A2. Rhythm is stationary within a segment
+  & Segments that cross a rhythm change violate it; 2.0\% of segments
+    are ambiguous (10--90\% AF)
+  & Mostly \\
+A3. Power-law scaling for DFA
+  & Only 60 points and $n=4$--16; $\alpha_1$ is not monotone in AF
+    (Results)
+  & Weak \\
+A4. Enough template matches for SampEn
+  & Undefined in 6.2\% of segments; COSEn never undefined
+  & Mostly \\
+A5. Deterministic smooth dynamics (Takens)
+  & AF intervals are close to random; the theorem is not used to
+    reconstruct an attractor
+  & No (see text) \\
+A6. Small perturbations (stability)
+  & 4\,ms quantisation gives $d_B\le 7$\,ms
+  & Yes for AF, borderline for regular rhythm \\
+A7. Independent samples
+  & Segments of one patient are correlated; AF share per patient
+    0.2--100\%
+  & No $\Rightarrow$ patient-level CV \\
+A8. Same $P(y\mid\text{features})$ for RR and PPI
+  & To be tested in RQ2
+  & Open \\
+\bottomrule
+\end{tabularx}
+\end{table}
+
+\paragraph{A1 (beat times).}
+Every feature is computed from beat times, so errors in beat detection
+propagate to the features. For AFDB we checked the reference annotations
+against an independent detector (\texttt{neurokit2}). On the better lead,
+20 of the 22 records with a signal reach $\mathrm{Se},\mathrm{PPV}\ge 0.98$,
+and the median RR discrepancy is at most 4\,ms. Record 07162 agreed on only
+about 30\% of beats, because its reference beats do not line up with its
+signal, so it was excluded. For PPG the assumption is weaker: pulse peaks
+are blunter than QRS complexes, and the wrist moves. We will measure the
+PPI error against the simultaneous ECG RR intervals, using only recordings
+with beat-level alignment (\texttt{sync\_method = beat}).
+
+\paragraph{A2 (stationarity).}
+Entropy, DFA and PH all summarise a segment as if it came from one process.
+A segment that contains a rhythm change mixes two processes. With the
+\texttt{label\_50} rule such segments are kept and labelled by majority.
+They are few: 387 segments (2.0\%) have an AF fraction between 10\% and
+90\%. A sensitivity analysis with the strict label \texttt{label\_excl}
+(which drops these segments) is planned.
+
+\paragraph{A3 (DFA).}
+DFA assumes that $F(n)$ follows a power law over the fitted range. With
+$N=60$ and $n$ up to 16, the largest boxes contain only 3 per direction,
+so $\alpha_1$ is a noisy estimate. More importantly, the reference value
+$\alpha\approx1$ holds for healthy sinus rhythm. Our non-AF segments
+come from cardiac patients with frequent ectopic beats, and their
+patient-level median $\alpha_1$ ranges from 0.23 to 1.24. The interpretation
+``AF destroys fractal correlations'' therefore holds only partly in our data
+(see Results).
+
+\paragraph{A4 (SampEn).}
+With $m=2$ and $r=0.2\sigma_x$, a 60-interval segment can produce no
+length-3 matches. This happens in 6.2\% of segments (6.9\% non-AF, 5.1\% AF),
+mostly very regular ones, and these are given the maximum value plus a
+flag. COSEn uses $m=1$ and a fixed $r=30$\,ms and was never undefined.
+
+\paragraph{A5 (Takens).}
+Takens' theorem requires a smooth deterministic system observed without
+noise. AF is closer to a random process, and even sinus rhythm is
+driven by stochastic autonomic input. We therefore do \emph{not} claim
+that $X$ reconstructs an attractor. We use the delay embedding only as a
+geometric representation of how consecutive intervals relate, which the
+stability theorem makes well defined for any finite point cloud. The choice
+$d=3,\ \tau=1$ was made empirically (Results, Table~\ref{tab:family}).
+
+\paragraph{A6 (stability).}
+At 250\,Hz the AFDB intervals are rounded to 4\,ms, so each coordinate moves
+by at most 2\,ms and each point in $\mathbb{R}^3$ by at most
+$2\sqrt{3}\approx 3.5$\,ms. The diagrams therefore move by at most 7\,ms in
+bottleneck distance. This is small compared with typical AF lifetimes
+(0.05--0.2\,s), but comparable to the lifetimes in very regular segments
+(below 0.03\,s, Figure~\ref{fig:examples}). Topological detail within
+regular rhythm should therefore not be over-interpreted. The same bound
+will be used to judge PPG timing errors.
+
+\paragraph{A7 (independence).}
+Standard cross-validation assumes independent samples. Segments of the same
+patient are strongly correlated, and the share of AF varies from 0.2\% to
+100\% between patients. A segment-level split would leak patient identity
+into the test set. We therefore split by patient and stratify the folds
+so that every fold has a similar AF share (36--46\%). Class imbalance
+(40.8\% AF overall) is handled with class weights. LR also assumes that the
+log-odds are linear in the features, which fails for $\alpha_1$; this is
+why RF is reported alongside it.
+
+\paragraph{A8 (transfer).}
+Transfer from ECG to PPG assumes that a given feature vector means the
+same thing in both domains. This is plausible because RR and PPI measure
+the same heartbeats, but PPG timing noise shifts the feature distribution
+(covariate shift), and could change the decision boundary. Testing this is
+exactly RQ2, so no claim is made yet.
+
+%=====================================================================
+\section{Results (preliminary)}
+%=====================================================================
+
+All results in this section are from AFDB (stage~1, RQ1): 18{,}925
+segments from 24 patients, 40.8\% AF (\texttt{label\_50}), and the fixed
+patient-level 5-fold split. The Zenodo PPG pipeline (RQ2--4) is still in
+progress, so no transfer results are reported yet.
+
+\subsection{Example segments}
+Figure~\ref{fig:examples} shows one non-AF and one AF segment from the
+same patient. The non-AF intervals stay near 0.92\,s and form a tight cluster
+in the delay embedding, so all diagram points lie close to the origin. The
+AF intervals are shorter and irregular, the cloud is spread out, and the
+$H_0$ lifetimes reach about 0.18\,s. The $H_1$ points lie close to the
+diagonal: the loops are short-lived and reflect noise, not a dominant cycle.
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{report_example_segments.png}
+\caption{A non-AF (top) and an AF (bottom) segment from record 04746. Left:
+the 60 RR intervals. Middle: delay embedding with $d=2$ (Poincar\'e plot).
+Right: persistence diagram of the $d=3$ embedding.}
+\label{fig:examples}
+\end{figure}
+
+\subsection{Single features}
+Table~\ref{tab:univariate} and Figure~\ref{fig:boxplots} show how well each
+feature separates the classes by itself.
+
+\begin{table}[H]
+\centering
+\small
+\caption{AUROC of single features on all segments (topology: $d=3$, $\tau=1$,
+seconds). All listed features are higher in AF except $\alpha_1$, whose
+direction differs between patients.}
+\label{tab:univariate}
+\begin{tabular}{@{}llc@{}}
+\toprule
+Family & Feature & AUROC \\
+\midrule
+Entropy  & COSEn                       & 0.995 \\
+Topology & total $H_1$ lifetime        & 0.974 \\
+HRV      & pNN50                       & 0.956 \\
+Topology & total $H_0$ lifetime        & 0.952 \\
+Topology & max $H_1$ lifetime          & 0.930 \\
+HRV      & RMSSD                       & 0.841 \\
+Entropy  & PE, scale 1                 & 0.788 \\
+Entropy  & SampEn                      & 0.728 \\
+Topology & number of $H_1$ classes     & 0.720 \\
+Scaling  & DFA $\alpha_1$              & 0.551 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{report_feature_boxplots.png}
+\caption{Distribution of eight features in non-AF and AF segments, with
+single-feature AUROC in each title.}
+\label{fig:boxplots}
+\end{figure}
+
+\subsection{Feature families}
+Table~\ref{tab:family} and Figure~\ref{fig:family} give the cross-validated
+results for each feature family and their combinations.
+
+\begin{table}[H]
+\centering
+\small
+\caption{Patient-level 5-fold CV on AFDB. AUROC is mean $\pm$ SD over folds;
+F1, Se and Sp are fold means at threshold 0.5. Topology uses $d=3$,
+$\tau=1$, seconds unless stated otherwise.}
+\label{tab:family}
+\begin{tabular}{@{}lcccccc@{}}
+\toprule
+Features (count) & Model & AUROC & F1 & Se & Sp \\
+\midrule
+HRV baseline (9)            & LR & $0.987\pm0.011$ & 0.922 & 0.946 & 0.928 \\
+                            & RF & $0.990\pm0.008$ & 0.907 & 0.909 & 0.939 \\
+DFA $\alpha_1$ (1)          & LR & $0.369\pm0.053$ & 0.404 & 0.502 & 0.352 \\
+                            & RF & $0.753\pm0.065$ & 0.658 & 0.736 & 0.647 \\
+Entropy (5)                 & LR & $0.996\pm0.004$ & 0.964 & 0.969 & 0.974 \\
+                            & RF & $0.996\pm0.004$ & 0.961 & 0.960 & 0.976 \\
+Topology summary (9)        & LR & $0.985\pm0.015$ & 0.944 & 0.950 & 0.960 \\
+                            & RF & $0.993\pm0.007$ & 0.955 & 0.959 & 0.969 \\
+Topology PI (110)           & LR & $0.994\pm0.005$ & 0.953 & 0.960 & 0.964 \\
+                            & RF & $0.994\pm0.005$ & 0.949 & 0.951 & 0.966 \\
+DFA + Entropy (6)           & LR & $0.996\pm0.004$ & 0.967 & 0.972 & 0.976 \\
+                            & RF & $0.997\pm0.003$ & 0.967 & 0.967 & 0.979 \\
+DFA + Entropy + Topology (15) & LR & $0.997\pm0.004$ & 0.965 & 0.966 & 0.977 \\
+                            & RF & $0.997\pm0.003$ & 0.969 & 0.969 & 0.980 \\
+HRV + Topology (18)         & LR & $0.995\pm0.005$ & 0.938 & 0.964 & 0.935 \\
+                            & RF & $0.997\pm0.002$ & 0.968 & 0.969 & 0.979 \\
+\midrule
+Topology summary, \texttt{zscore}, $d=2$ & LR & $0.975\pm0.010$ & 0.886 & 0.939 & 0.872 \\
+                            & RF & $0.968\pm0.018$ & 0.884 & 0.900 & 0.910 \\
+Topology summary, \texttt{zscore}, $d=3$ & LR & $0.916\pm0.044$ & 0.807 & 0.892 & 0.783 \\
+                            & RF & $0.910\pm0.044$ & 0.806 & 0.847 & 0.829 \\
+Topology PI, \texttt{zscore}, $d=3$ & LR & $0.894\pm0.042$ & 0.792 & 0.867 & 0.774 \\
+                            & RF & $0.899\pm0.036$ & 0.797 & 0.842 & 0.811 \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\begin{figure}[H]
+\centering
+\includegraphics[width=\linewidth]{report_family_auroc.png}
+\caption{Mean AUROC ($\pm$ SD over 5 folds) by feature family. The y-axis
+starts at 0.9; DFA alone (LR 0.37, RF 0.75) is omitted from the plot.}
+\label{fig:family}
+\end{figure}
+
+\subsection{Preliminary findings}
+\begin{enumerate}
+  \item \textbf{AF detection on clinical ECG is close to the ceiling.}
+        Even the HRV baseline reaches AUROC 0.99, and the best combinations
+        reach 0.997. Differences between families on AFDB are therefore
+        small. The value of the nonlinear features has to be shown in the
+        harder PPG setting (RQ2--4).
+  \item \textbf{COSEn is the strongest single feature} (AUROC 0.995).
+        Plain SampEn is much weaker (0.728), because $r=0.2\sigma_x$ removes
+        the scale of the segment, while COSEn restores it through the fixed
+        $r$ and the $-\ln\bar{x}$ term.
+  \item \textbf{Interval topology mostly measures spread.} Without
+        normalisation the topological summaries reach AUROC 0.985--0.993,
+        largely because the AF cloud is wider, so the $H_0$ lifetimes are
+        longer (Figure~\ref{fig:examples}). After \texttt{zscore}
+        normalisation, which keeps only the shape, AUROC drops to
+        0.91--0.97. Some shape information remains, however. Adding
+        topology to the HRV baseline raises RF AUROC from 0.990 to 0.997
+        and reduces its fold-to-fold SD from 0.008 to 0.002. Whether this
+        small gain is significant has not been tested yet. With only five
+        folds, a fold-level Wilcoxon signed-rank test cannot give
+        $p<0.05$ (its smallest two-sided $p$ is 0.0625).
+  \item \textbf{DFA $\alpha_1$ is not monotone in AF.} AF segments have
+        $\alpha_1\approx 0.6$ in every patient (patient medians 0.48--0.91),
+        as expected for an almost uncorrelated series. Non-AF segments,
+        however, range from 0.23 to 1.24 between patients, on both sides
+        of the AF value. A linear model therefore fails (LR AUROC 0.37),
+        while RF recovers part of the signal (0.75). This matches the
+        discussion of assumption A3.
+\end{enumerate}
+
+\subsection{Next steps}
+These results answer RQ1 in a preliminary way. The remaining work is the
+Zenodo PPG pipeline: pulse detection, PPI error against the simultaneous ECG
+(A1), and the transfer experiments A, B, C and Ref (RQ2--3). It also includes
+the motion-stratified evaluation (RQ4) and a sensitivity analysis with
+\texttt{label\_excl} (A2).
+
+%=====================================================================
+\begin{thebibliography}{99}
+\small
+
+\bibitem{peng1995}
+C.-K. Peng, S.~Havlin, H.~E. Stanley, and A.~L. Goldberger.
+Quantification of scaling exponents and crossover phenomena in
+nonstationary heartbeat time series.
+\emph{Chaos}, 5(1):82--87, 1995.
+
+\bibitem{richman2000}
+J.~S. Richman and J.~R. Moorman.
+Physiological time-series analysis using approximate entropy and sample
+entropy.
+\emph{American Journal of Physiology -- Heart and Circulatory Physiology},
+278(6):H2039--H2049, 2000.
+
+\bibitem{lake2011}
+D.~E. Lake and J.~R. Moorman.
+Accurate estimation of entropy in very short physiological time series:
+the problem of atrial fibrillation detection in implanted ventricular
+devices.
+\emph{American Journal of Physiology -- Heart and Circulatory Physiology},
+300(1):H319--H325, 2011.
+
+\bibitem{bandt2002}
+C.~Bandt and B.~Pompe.
+Permutation entropy: a natural complexity measure for time series.
+\emph{Physical Review Letters}, 88(17):174102, 2002.
+
+\bibitem{costa2002}
+M.~Costa, A.~L. Goldberger, and C.-K. Peng.
+Multiscale entropy analysis of complex physiologic time series.
+\emph{Physical Review Letters}, 89(6):068102, 2002.
+
+\bibitem{takens1981}
+F.~Takens.
+Detecting strange attractors in turbulence.
+In \emph{Dynamical Systems and Turbulence}, Lecture Notes in Mathematics,
+vol.~898, pages 366--381. Springer, 1981.
+
+\bibitem{edelsbrunner2010}
+H.~Edelsbrunner and J.~Harer.
+\emph{Computational Topology: An Introduction}.
+American Mathematical Society, 2010.
+
+\bibitem{cohensteiner2007}
+D.~Cohen-Steiner, H.~Edelsbrunner, and J.~Harer.
+Stability of persistence diagrams.
+\emph{Discrete \& Computational Geometry}, 37(1):103--120, 2007.
+
+\bibitem{adams2017}
+H.~Adams et~al.
+Persistence images: a stable vector representation of persistent homology.
+\emph{Journal of Machine Learning Research}, 18(8):1--35, 2017.
+
+\end{thebibliography}
+
+\end{document}
