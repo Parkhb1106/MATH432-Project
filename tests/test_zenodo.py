@@ -28,13 +28,13 @@ def test_load_ecg(tmp_path):
     with h5py.File(p, "w") as f:
         f["QRSindex"] = np.array([[131.0], [631.0], [1131.0]])
         f["rr"] = np.array([[1.0], [1.0]])
-        f["AF_annotation"] = np.array([[0.0], [1.0]])
+        f["AF_annotation"] = np.array([[0.0], [np.nan]])
         f["recording_startday"] = _char("01")
         f["recording_starttime"] = _char("13:54:25")
     e = load_ecg(p)
     assert e.subject == "006"
     assert e.qrs.tolist() == [130, 630, 1130]
-    assert e.af.tolist() == [0, 1]
+    assert e.af.tolist() == [0, -1]                    # NaN label -> unknown
     assert e.start_s == clock_seconds("01", "13:54:25")
 
 

@@ -36,7 +36,8 @@ class ZenodoECG:
     start_s: float        # ECG recording start, ECG clock
     qrs: np.ndarray       # (n_beats,) 0-based sample index at ECG_FS
     rr: np.ndarray        # (n_beats - 1,) seconds
-    af: np.ndarray        # (n_beats - 1,) int8, 1 = AF, per RR interval
+    af: np.ndarray        # (n_beats - 1,) int8 per RR interval: 1 AF, 0 non-AF,
+                          # -1 unannotated (NaN in the file, as AFDB UNKNOWN)
 
 
 @dataclass
@@ -95,9 +96,11 @@ def load_ecg(src) -> ZenodoECG:
         rr = f["rr"][()].ravel()
         af = f["AF_annotation"][()].ravel()
         start = clock_seconds(_char(f["recording_startday"]), _char(f["recording_starttime"]))
+    if np.isnan(qrs).any():
+        raise ValueError(f"{src}: NaN in QRSindex")
     return ZenodoECG(subject=_subject(src), start_s=start,
                      qrs=qrs.astype(np.int64) - 1,  # MATLAB 1-based -> 0-based
-                     rr=rr, af=af.astype(np.int8))
+                     rr=rr, af=np.where(np.isnan(af), -1, af).astype(np.int8))
 
 
 def ppg_info(f: h5py.File) -> list[PPGInfo]:
