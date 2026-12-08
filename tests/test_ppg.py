@@ -45,3 +45,25 @@ def test_flat_window_yields_no_peaks():
     p = detect_peaks(x, FS) / FS
     assert not np.any((p > 31) & (p < 99))             # nothing inside the flat part
     assert len(detect_peaks(np.full(int(121 * FS), 2.0**21 - 1), FS)) == 0
+
+
+def test_label_ppi_uses_ending_peak_minus_delay():
+    from src.data.afdb import AFIB, N, UNKNOWN
+    from src.data.ppg import label_ppi
+    ecg_t = np.array([0.0, 1.0, 2.0, 3.0])          # RR intervals [0,1) [1,2) [2,3)
+    ecg_af = np.array([0, 1, -1], dtype=np.int8)
+    peaks = np.array([0.3, 1.2, 2.25, 3.3, 4.0])     # PPIs end at 1.2, 2.25, 3.3, 4.0
+    # ending peak - 0.3 s -> 0.9 (N), 1.95 (AF), 3.0 (outside), 3.7 (outside)
+    assert label_ppi(peaks, ecg_t, ecg_af).tolist() == [N, AFIB, UNKNOWN, UNKNOWN]
+    assert label_ppi(np.array([1.0, 2.6]), ecg_t, ecg_af).tolist() == [UNKNOWN]  # 2.3 -> -1
+
+
+def test_template_corr_clean_vs_noise():
+    from src.data.ppg import process_ppg, template_corr
+    beats = np.arange(1.0, 120.0, 0.8)
+    x = synthetic_ppg(beats, int(121 * FS))
+    p, clean = process_ppg(x, FS)
+    assert template_corr(clean, p, FS) > 0.95
+    noise = np.random.default_rng(0).normal(size=len(x))
+    assert template_corr(noise, p, FS) < 0.5
+    assert np.isnan(template_corr(clean, p[:1], FS))

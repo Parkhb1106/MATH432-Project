@@ -50,7 +50,21 @@ python scripts/build_afdb.py
 
 ### 3. Zenodo 손목 PPG 데이터 준비
 
-전체는 39명, 62.7 GB이므로 필요한 환자만 받을 수 있다. 각 환자의 ECG와 PPG 파일, `subject_info.xlsx`, `LICENSE.txt`를 받는다.
+Zenodo 다운로드가 느려서(약 0.3–0.6 MB/s) 파일을 통째로 받지 않는다. 필요한 변수와 시간 구간만 HTTP로 원격으로 읽는다(약 1–2시간).
+
+```bash
+python scripts/index_zenodo.py     # 35명의 ECG AF 라벨과 PPG segment 정보
+python scripts/sample_zenodo.py    # 환자당 10분 블록, AF·비AF 최대 3시간씩 PPG 읽기
+python scripts/build_zenodo.py     # 맥파 peak → PPI → 60박동 구간
+```
+
+| 단계 | 결과물 |
+| --- | --- |
+| `index_zenodo.py` | `data/processed/zenodo_ecg/`, `results/zenodo_ppg_segments.csv` |
+| `sample_zenodo.py` | `data/processed/zenodo_blocks/` (약 0.6 GB), `results/zenodo_blocks.csv` |
+| `build_zenodo.py` | `data/processed/T_zenodo.npz` (품질 열과 `quality_ok` 포함), `results/zenodo_segment_counts.csv` |
+
+파일 전체가 필요하면 아래 다운로드 스크립트를 쓴다. 전체는 39명, 62.7 GB이므로 필요한 환자만 받을 수 있다. 각 환자의 ECG와 PPG 파일, `subject_info.xlsx`, `LICENSE.txt`를 받는다.
 
 ```bash
 python scripts/download_zenodo.py --subjects 006 012 028   # 환자 번호 지정
