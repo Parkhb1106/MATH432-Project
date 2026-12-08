@@ -164,3 +164,27 @@ def test_scalar_features_families():
     assert family_columns(f, "scaling") == ["dfa_alpha1"]
     assert "ent_sampen_undefined" not in family_columns(f, "entropy")
     assert len(family_columns(f, "hrv")) == 9
+
+
+def test_waveform_ph_regular_vs_irregular():
+    from src.features.waveform import waveform_diagrams, waveform_summary
+    fs = 100.0
+    t = np.arange(0, 60, 1 / fs)
+    regular = np.sin(2 * np.pi * 1.2 * t) + 0.3 * np.sin(2 * np.pi * 2.4 * t)
+    rng = np.random.default_rng(0)
+    beats = np.cumsum(rng.uniform(0.4, 1.4, 80))          # irregular beat times
+    irregular = sum(np.exp(-0.5 * ((t - b) / rng.uniform(0.05, 0.15)) ** 2)
+                    * rng.uniform(0.3, 1.5) for b in beats)
+    s_reg = waveform_summary(waveform_diagrams(regular, fs))
+    s_irr = waveform_summary(waveform_diagrams(irregular, fs))
+    assert set(s_reg) == {k.replace("top_", "wav_") for k in s_reg}
+    assert s_reg["wav_h1_max_rel"] > s_irr["wav_h1_max_rel"]   # one dominant loop
+    assert s_reg["wav_h1_entropy"] < s_irr["wav_h1_entropy"]
+
+
+def test_robust_scale_ignores_spike():
+    from src.features.waveform import robust_scale
+    x = np.sin(np.linspace(0, 20, 2000))
+    y = x.copy()
+    y[100] = 1000.0
+    assert np.allclose(robust_scale(x)[200:], robust_scale(y)[200:], atol=0.02)

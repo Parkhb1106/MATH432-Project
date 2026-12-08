@@ -10,6 +10,8 @@ Feature families (for the RQ1 comparison):
                                landscapes are fitted per fold from cached
                                diagrams, see PersistenceImage/Landscape)
     hrv       hrv_*            src.features.hrv (baseline)
+    waveform  wav_*            src.features.waveform (PPG waveform, not intervals;
+                               Zenodo PPG only)
 Columns ending in ``_undefined`` are diagnostics, not model inputs.
 """
 
@@ -22,7 +24,8 @@ from src.features.hrv import hrv_features
 from src.features.scaling import scaling_features
 from src.features.topology import topology_features
 
-FAMILY_PREFIX = {"scaling": "dfa_", "entropy": "ent_", "topology": "top_", "hrv": "hrv_"}
+FAMILY_PREFIX = {"scaling": "dfa_", "entropy": "ent_", "topology": "top_", "hrv": "hrv_",
+                 "waveform": "wav_"}
 
 
 def scalar_features(rr: np.ndarray, d: int = 3, tau: int = 1,
