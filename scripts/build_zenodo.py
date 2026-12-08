@@ -24,7 +24,9 @@ Writes data/processed/T_zenodo.npz with the keys of src.data.segment plus
     ecg_prec, ecg_cover  analysis only, need the ECG - never model inputs:
         share of PPG peaks with an R-peak 0.1-0.6 s before, and share of
         R-peaks with a PPG peak 0.1-0.6 s after
-and results/zenodo_segment_counts.csv (per subject and label).
+and results/zenodo_segment_counts.csv (per subject and label), and
+results/folds_zenodo.json: patient-level 5-fold split (src.data.folds) made on
+the quality_ok segments, so every fold gets a similar AF share.
 """
 
 import sys
@@ -35,6 +37,7 @@ import numpy as np
 import pandas as pd
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from src.data.folds import make_folds, save_folds  # noqa: E402
 from src.data.afdb import RR_MAX, RR_MIN, RecordRR  # noqa: E402
 from src.data.ppg import SATURATED, label_ppi, process_ppg, template_corr  # noqa: E402
 from src.data.segment import save_segments, segment_record  # noqa: E402
@@ -44,6 +47,7 @@ ECG_CACHE = Path("data/processed/zenodo_ecg")
 BLOCKS = Path("data/processed/zenodo_blocks")
 OUT = Path("data/processed/T_zenodo.npz")
 COUNTS = Path("results/zenodo_segment_counts.csv")
+FOLDS = Path("results/folds_zenodo.json")
 TC_MIN = 0.85
 LAG = (0.1, 0.6)  # R-peak to pulse peak window for the ECG checks, s
 
@@ -111,6 +115,12 @@ def main() -> None:
     counts = df.groupby(["record", "label_50"]).agg(n=("quality_ok", "size"), n_ok=("quality_ok", "sum"))
     counts.reset_index().rename(columns={"record": "subject"}).to_csv(COUNTS, index=False)
     ok = df[df.quality_ok]
+    folds = make_folds(ok["record"].to_numpy(), ok["label_50"].to_numpy())
+    save_folds(folds, FOLDS)
+    ok = ok.assign(fold=ok["record"].map(folds))
+    print(ok.groupby("fold").agg(subjects=("record", "nunique"), n=("record", "size"),
+                                 af_pct=("label_50", lambda x: round(100 * x.mean(), 1)),
+                                 af_subjects=("record", lambda r: r[ok.loc[r.index, "label_50"] == 1].nunique())))
     print(f"{OUT}: {len(df)} segments, {len(ok)} quality_ok "
           f"({ok.label_50.mean():.1%} AF); subjects with AF quality_ok segments: "
           f"{ok[ok.label_50 == 1].record.nunique()}")
